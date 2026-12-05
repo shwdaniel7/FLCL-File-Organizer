@@ -30,7 +30,7 @@ jobs:
         shell: pwsh
         run: ./build.ps1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: FLCL_File_Organizer
           path: dist/FLCL_File_Organizer.exe
