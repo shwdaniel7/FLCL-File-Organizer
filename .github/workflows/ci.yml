@@ -3,27 +3,46 @@ name: CI
 on:
   push:
     branches: [main, dev]
+    paths-ignore: ["**.md", "assets/screenshots/**"]
   pull_request:
+    paths-ignore: ["**.md", "assets/screenshots/**"]
+  workflow_call: # reused by release.yml so a release is never built from failing code
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest # cheapest and fastest runner; ruff does not need Windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/ruff-action@v3
+
   test:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Install dependencies
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt ruff
-
-      - name: Lint
-        run: ruff check .
+        run: pip install -r requirements.txt
 
       - name: Compile check
-        run: python -m compileall src app.py
+        run: python -m compileall -q src app.py
 
       - name: Run test suite
         run: python -m unittest discover -s tests -v

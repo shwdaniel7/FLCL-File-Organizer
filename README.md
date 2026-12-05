@@ -253,19 +253,29 @@ The suite covers classification, moves, preview, history, undo, monitoring, sett
 
 ## Build a Windows executable
 
-Install PyInstaller inside the active virtual environment:
+Ready-made executables are attached to each [GitHub Release](https://github.com/shwdaniel7/FLCL-File-Organizer/releases). To build one locally, inside the active virtual environment run:
 
 ```powershell
-pip install pyinstaller
+./build.ps1
 ```
 
-Then build the application with its runtime assets:
+The script installs PyInstaller and writes the executable to `dist/`, bundling the font, GIFs, icons, default configuration, CustomTkinter themes, and the native drag-and-drop library.
+
+## CI/CD
+
+- **CI** (`.github/workflows/ci.yml`) runs on pushes to `main`/`dev` and on pull requests: Ruff on Linux, then the test suite on Windows with Python 3.10 and 3.12. Documentation-only changes skip it, and a newer push cancels the older run.
+- **Release** (`.github/workflows/release.yml`) runs when a `v*` tag is pushed: it reruns CI, builds the EXE with `build.ps1`, and publishes a GitHub Release with generated notes. Running it manually from the Actions tab builds the EXE as a downloadable artifact without publishing.
+- **Dependabot** opens monthly update PRs for Python dependencies and GitHub Actions.
+
+To publish a version:
 
 ```powershell
-pyinstaller --name "FLCL_File_Organizer" --onefile --windowed --icon="assets/icon.ico" --add-data "assets;assets" --add-data "config.json;." --collect-all customtkinter --collect-all tkinterdnd2 app.py
+git tag v1.0.0
 ```
 
-The executable is written to `dist/`. `--add-data` bundles the font, GIF, icons, and default configuration. `--collect-all` brings in the CustomTkinter themes and the native drag-and-drop library.
+```powershell
+git push origin v1.0.0
+```
 
 ## Technology stack
 
