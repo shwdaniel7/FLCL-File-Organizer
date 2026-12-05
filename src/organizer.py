@@ -8,11 +8,14 @@ import shutil
 import sys
 import fnmatch
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
 
 MAX_HISTORY_RUNS = 200
+# Browsers write here first, then rename to the real name when the download completes.
+IN_PROGRESS_DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".partial", ".download")
 _history_lock = threading.Lock()
 
 def resource_path(relative_path):
@@ -447,6 +450,8 @@ def _classify_file(filename, rules):
 def _filter_reason(filename, file_path, filters):
     if filters.get("ignore_hidden", True) and filename.startswith('.'):
         return "Hidden file"
+    if filename.lower().endswith(IN_PROGRESS_DOWNLOAD_SUFFIXES):
+        return "Download in progress"
     ignored_extensions = {item.lower() for item in filters.get("ignored_extensions", [])}
     lowered_filename = filename.lower()
     if any(lowered_filename.endswith(extension) for extension in ignored_extensions):
@@ -581,8 +586,10 @@ class OrganizerEventHandler(FileSystemEventHandler):
     """
     Handles file system events detected by Watchdog.
     """
-    def __init__(self, monitored_dir, rules, log_callback, filters=None, pause_event=None, excluded_paths=None):
+    def __init__(self, monitored_dir, rules, log_callback, filters=None, pause_event=None, excluded_paths=None, executor=None):
         self.monitored_dir = monitored_dir
+        # Without an executor files are handled inline; with one, a slow file no longer blocks the others.
+        self.executor = executor
         self.rules = rules
         self.log = log_callback
         self.filters = filters or _default_settings()["filters"]
@@ -590,25 +597,39 @@ class OrganizerEventHandler(FileSystemEventHandler):
         self.excluded_paths = {os.path.normcase(path) for path in (excluded_paths or set())}
 
     def on_created(self, event):
-        if event.is_directory:
+        if not event.is_directory:
+            self._submit(event.src_path)
+
+    def on_moved(self, event):
+        # Browser downloads arrive as a rename from e.g. 'file.pdf.crdownload' to 'file.pdf'.
+        if not event.is_directory:
+            self._submit(event.dest_path)
+
+    def _submit(self, file_path):
+        if self.executor:
+            self.executor.submit(self._handle_file, file_path)
+        else:
+            self._handle_file(file_path)
+
+    def _handle_file(self, file_path):
+        filename = os.path.basename(file_path)
+        if os.path.normcase(file_path) in self.excluded_paths:
             return
-        
-        filename = os.path.basename(event.src_path)
+        if filename.lower().endswith(IN_PROGRESS_DOWNLOAD_SUFFIXES):
+            return
         self.log(f"New file detected: {filename}")
-        if os.path.normcase(event.src_path) in self.excluded_paths:
-            return
         while self.pause_event and self.pause_event.is_set():
             time.sleep(0.2)
-        if _wait_for_stable_file(event.src_path):
-            move = _process_and_move_file(event.src_path, self.monitored_dir, self.rules, self.log, self.filters)
+        if _wait_for_stable_file(file_path):
+            move = _process_and_move_file(file_path, self.monitored_dir, self.rules, self.log, self.filters)
             if move:
                 _append_to_last_run(move)
-        else:
+        elif os.path.exists(file_path):
             error_message = f"ERROR: Timed out waiting for '{filename}' to finish copying"
             self.log(error_message)
             _append_to_last_run({
-                "original": event.src_path,
-                "destination": event.src_path,
+                "original": file_path,
+                "destination": file_path,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "error": error_message,
             })
@@ -656,19 +677,17 @@ def start_monitoring(directory, stop_event, log_callback, pause_event=None, recu
     moves = run_initial_scan(directory, rules, log_callback, filters, recursive, excluded_paths)
     _record_run(moves)
 
-    event_handler = OrganizerEventHandler(directory, rules, log_callback, filters, pause_event, excluded_paths)
+    executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="organizer")
+    event_handler = OrganizerEventHandler(directory, rules, log_callback, filters, pause_event, excluded_paths, executor)
     observer = Observer()
     observer.schedule(event_handler, directory, recursive=recursive)
     observer.start()
     log_callback("Real-time monitoring started. Waiting for new files...")
 
     try:
-        while not stop_event.is_set():
-            if pause_event and pause_event.is_set():
-                time.sleep(0.2)
-                continue
-            time.sleep(1)
+        stop_event.wait()
     finally:
         observer.stop()
         observer.join()
+        executor.shutdown(wait=False, cancel_futures=True)
         log_callback("Monitoring stopped.")
