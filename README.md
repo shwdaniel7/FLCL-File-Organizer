@@ -153,9 +153,8 @@ Turn on **Settings > Reduce motion** (or switch off Windows animation effects) t
 ### Ready-to-use Windows build
 
 1. Open the [Releases page](https://github.com/shwdaniel7/FLCL-File-Organizer/releases).
-2. Download the latest `FLCL_File_Organizer.zip` package.
-3. Extract the archive.
-4. Run `FLCL_File_Organizer.exe`.
+2. Download `FLCL_File_Organizer.exe` from the latest release.
+3. Run it. No installation is needed.
 
 The packaged version includes Python and the required dependencies.
 
@@ -306,4 +305,4 @@ git push origin v1.0.0
 
 ## License
 
-This project is licensed under the MIT License.
+This project is licensed under the [MIT License](LICENSE).
